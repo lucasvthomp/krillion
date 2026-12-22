@@ -1,8 +1,16 @@
 import { createRoomGame, maxPlayers, roomAlphabet } from './room-game.mjs?v=18';
 import { reportMiss } from './miss-log.mjs?v=1';
+import { stunServers, turnServers } from './room-servers.mjs?v=1';
 
 const protocol = 'krillion-room-v2';
 const connectionTimeout = 14000;
+// A join tries this many times, each waiting attemptTimeout, before it reports a failure.
+const joinAttempts = 3;
+const attemptTimeout = 9000;
+// Errors from the room service that are worth another try rather than a message to the player.
+const transientErrors = new Set(['network', 'server-error', 'socket-error', 'socket-closed', 'timeout']);
+const peerOptions = { config: { iceServers: [...stunServers, ...turnServers] } };
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const peerId = (code) => `${protocol}-${code.toLowerCase()}`;
 let library;
 
@@ -34,30 +42,79 @@ function newCode() {
   return [...bytes].map((byte) => roomAlphabet[byte % roomAlphabet.length]).join('');
 }
 
+// Registers with the PeerJS room service. A slow or busy service is tried again a few times, so a
+// player does not have to reload the page.
 async function openPeer(id) {
   const Peer = await getPeer();
   if (!globalThis.RTCPeerConnection) throw new Error('This browser does not support multiplayer connections.');
-  const peer = id ? new Peer(id) : new Peer();
-  try {
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('The room service did not respond. Try again.')), connectionTimeout);
-      peer.on('open', () => {
-        clearTimeout(timer);
-        resolve();
+  for (let attempt = 1; ; attempt += 1) {
+    const peer = id ? new Peer(id, peerOptions) : new Peer(peerOptions);
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Object.assign(new Error('The room service did not respond. Try again.'), { type: 'timeout' })), connectionTimeout);
+        peer.on('open', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        peer.on('error', (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
       });
-      peer.on('error', (error) => {
-        clearTimeout(timer);
-        reject(error);
-      });
-    });
-  } catch (error) {
-    peer.destroy();
-    throw error;
+      stayRegistered(peer);
+      return peer;
+    } catch (error) {
+      peer.destroy();
+      if (attempt >= 3 || !transientErrors.has(error.type)) {
+        throw transientErrors.has(error.type) ? new Error('The room service did not respond. Try again in a moment.') : error;
+      }
+      await pause(1000 * attempt);
+    }
   }
-  peer.on('disconnected', () => {
-    if (!peer.destroyed && peer.disconnected) peer.reconnect();
+}
+
+// Keeps a peer registered with the room service. Chromebooks drop the connection when they sleep
+// or change networks, and a host that is not registered cannot be found by its room code. One
+// reconnect can fail, for example while the service still holds the old session, so this keeps
+// trying with a growing delay. Connections already made carry on in the meantime.
+function stayRegistered(peer) {
+  let delay = 1000;
+  let timer;
+  const retry = () => {
+    clearTimeout(timer);
+    if (peer.destroyed || !peer.disconnected) return;
+    timer = setTimeout(() => {
+      if (peer.destroyed || !peer.disconnected) return;
+      try {
+        peer.reconnect();
+      } catch {
+        // The next disconnected or error event schedules another try.
+      }
+      delay = Math.min(delay * 2, 15000);
+      retry();
+    }, delay);
+  };
+  peer.on('open', () => {
+    delay = 1000;
+    clearTimeout(timer);
   });
-  return peer;
+  peer.on('disconnected', retry);
+  peer.on('error', (error) => {
+    if (error.type !== 'peer-unavailable') retry();
+  });
+  const wake = () => {
+    if (!peer.destroyed && peer.disconnected) {
+      delay = 1000;
+      retry();
+    }
+  };
+  globalThis.addEventListener?.('online', wake);
+  document.addEventListener('visibilitychange', wake);
+  peer.on('close', () => {
+    clearTimeout(timer);
+    globalThis.removeEventListener?.('online', wake);
+    document.removeEventListener('visibilitychange', wake);
+  });
 }
 
 export async function hostRoom(name, loadRounds, onPacket, onClose) {
@@ -100,7 +157,7 @@ export async function hostRoom(name, loadRounds, onPacket, onClose) {
     onClose('The room connection closed.');
   });
   peer.on('connection', (connection) => {
-    if (connection.label !== protocol || waiting >= maxPlayers || connections.has(connection.peer)) {
+    if (connection.label !== protocol || waiting >= maxPlayers || connections.get(connection.peer)?.open) {
       connection.close();
       return;
     }
@@ -126,9 +183,16 @@ export async function hostRoom(name, loadRounds, onPacket, onClose) {
       }
       if (!held || packet.type !== 'hello') return;
       release();
-      if (connections.has(connection.peer)) {
+      // A player whose join is retried arrives again on a new connection. One still open is kept;
+      // one that went quiet gives way to the new one.
+      const previous = connections.get(connection.peer);
+      if (previous?.open) {
         connection.close();
         return;
+      }
+      if (previous) {
+        connections.delete(connection.peer);
+        engine.leave(connection.peer);
       }
       connections.set(connection.peer, connection);
       const error = engine.join(connection.peer, packet.name);
@@ -168,37 +232,86 @@ export async function joinRoom(code, name, onPacket, onClose) {
   let initial;
   try {
     initial = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Could not reach the host. Check the code and try again.')), connectionTimeout);
-      const failure = (message) => {
+      let attempt = 0;
+      let timer;
+      let settled = false;
+      // A retry is waiting to start; events from the connection it replaces are ignored.
+      let retrying = false;
+      // Before the room is joined a failed try starts another, up to joinAttempts; after it is
+      // joined, a lost connection ends the session.
+      const fail = (message) => {
         clearTimeout(timer);
         if (closed) return;
         if (connected) {
           close();
           onClose(message);
-        } else reject(new Error(message));
+        } else if (!settled) {
+          settled = true;
+          reject(new Error(message));
+        }
       };
-      connection = peer.connect(peerId(code), { label: protocol, serialization: 'json', reliable: true });
-      if (!connection) {
-        failure('The room connection could not start. Try again.');
-        return;
-      }
-      connection.on('open', () => connection.send({ type: 'hello', name }));
-      connection.on('data', (packet) => {
-        if (closed || !packet || typeof packet !== 'object') return;
-        if (!connected) {
-          if (packet.type === 'reject') failure(packet.message);
-          if (packet.type === 'state') {
-            clearTimeout(timer);
-            connected = true;
-            resolve(packet);
-          }
-        } else onPacket(packet);
+      const retryOr = (message, current) => {
+        if (connected || settled || closed || retrying || current !== connection) return;
+        clearTimeout(timer);
+        retrying = true;
+        if (attempt >= joinAttempts) {
+          fail(message);
+          return;
+        }
+        current?.close();
+        setTimeout(tryConnect, 800);
+      };
+      const tryConnect = () => {
+        retrying = false;
+        if (closed || settled) return;
+        attempt += 1;
+        const current = peer.connect(peerId(code), { label: protocol, serialization: 'json', reliable: true });
+        connection = current;
+        if (!current) {
+          retryOr('The room connection could not start. Try again.', current);
+          return;
+        }
+        timer = setTimeout(() => retryOr(turnServers.length ?
+          'Could not reach the host. Check the code and try again.' :
+          'Could not reach the host. School and work networks can block multiplayer, so try again or use another network.', current), attemptTimeout);
+        current.on('open', () => current.send({ type: 'hello', name }));
+        current.on('data', (packet) => {
+          if (closed || current !== connection || !packet || typeof packet !== 'object') return;
+          if (!connected) {
+            if (packet.type === 'reject') fail(packet.message);
+            if (packet.type === 'state') {
+              clearTimeout(timer);
+              connected = true;
+              settled = true;
+              resolve(packet);
+            }
+          } else onPacket(packet);
+        });
+        current.on('close', () => {
+          if (connected && current === connection) fail('The room host disconnected.');
+          else retryOr('The room host disconnected.', current);
+        });
+        current.on('error', () => {
+          if (connected && current === connection) fail('The connection to the room was interrupted.');
+          else retryOr('Could not connect to the room. Try again.', current);
+        });
+      };
+      // The service reports a missing room as peer-unavailable. The host may be reconnecting, so
+      // that is tried again too before the player is told the code was not found.
+      peer.on('error', (error) => {
+        if (connected) {
+          if (!transientErrors.has(error.type) && error.type !== 'peer-unavailable') fail('Could not connect to the room. Try again.');
+          return;
+        }
+        if (error.type === 'peer-unavailable' && attempt >= 2) {
+          fail('No room found with that code. Check that the host is still online.');
+          return;
+        }
+        retryOr(error.type === 'peer-unavailable' ?
+          'No room found with that code. Check that the host is still online.' :
+          'Could not connect to the room. Try again.', connection);
       });
-      connection.on('close', () => failure('The room host disconnected.'));
-      connection.on('error', () => failure('The connection to the room was interrupted.'));
-      peer.on('error', (error) => failure(error.type === 'peer-unavailable' ?
-        'No room found with that code. Check that the host is still online.' :
-        'Could not connect to the room. Try again.'));
+      tryConnect();
     });
   } catch (error) {
     close();

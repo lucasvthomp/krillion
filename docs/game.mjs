@@ -3,7 +3,7 @@ import { facts } from './landmarks.mjs?v=3';
 import { createDiveOverlay } from './dive-overlay.mjs?v=2';
 import { buildLookup, exactKey } from './answers.mjs?v=18';
 import { renderDiveLog } from './dive-log.mjs?v=16';
-import { setupMultiplayer } from './multiplayer.mjs?v=18';
+import { setupMultiplayer } from './multiplayer.mjs?v=19';
 import { reportMiss } from './miss-log.mjs?v=1';
 
 const roundsPerGame = 7;

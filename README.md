@@ -10,6 +10,10 @@ Choose Multiplayer, enter a display name, and create a room or join with its six
 
 Rooms use [PeerJS Cloud](https://peerjs.com/server/cloud) for WebRTC signaling. The host's browser runs the game and validates answers. Room codes last as long as the host keeps the room open. WebRTC connectivity between players is required.
 
+Joining tries the host up to three times before it reports a problem, and a busy room service is tried again too. When the host's link to the room service drops, for example when a Chromebook sleeps or changes networks, it keeps reconnecting so the room code stays findable. Games already in progress carry on.
+
+Players connect directly when their network allows it. Many school and office networks block that, and then the connection needs a TURN relay. PeerJS's free relays no longer respond, so add a relay's details to [the room servers file](docs/room-servers.mjs), preferably its port 443 entries. Anyone who opens the site can see these details, so use a free or limited relay account.
+
 ## Play locally
 
 Run `node scripts/serve.mjs` and open [the local game](http://127.0.0.1:8080/krillion/). The static site needs a modern browser with gzip decompression support.
