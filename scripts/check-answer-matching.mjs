@@ -78,6 +78,26 @@ const cases = [
   ['Name a carnivorous mammal', 'kangaroo', undefined],
   ['Name a German dish', 'bread', undefined],
   ['Name a carnivorous mammal', 'elephant', undefined],
+  // Review of 2026-12-21. Well-known characters by first name, initials, and numbers as digits.
+  ['Name a character from The Office (US)', 'Dwight', 'Dwight Schrute'],
+  ['Name a character from The Office (US)', 'jim', 'Jim Halpert'],
+  ['Name a Harry Potter character', 'harry', 'Harry Potter'],
+  ['Name a character from Stranger Things', '11', 'Eleven'],
+  ['Name any national government agency.', 'fbi', 'Federal Bureau of Investigation'],
+  ['Name a video game that has earned over $1 billion', 'gta 5', 'Grand Theft Auto V'],
+  ['Name a war fought in the 20th century', 'ww1', 'World War I'],
+  ['Name a game with a number in its name (sequels and 3D variants don\'t count)', 'it takes 2', 'It Takes Two'],
+  ['Name an astronaut or cosmonaut', 'ride', 'Sally Ride'],
+  ['Name a Premier League club', 'leeds', 'Leeds United'],
+  ['Name a Microsoft application', 'word', 'Microsoft Word'],
+  ['Name a driving or traffic offence', 'dui', 'Drunk driving'],
+  ['Name a standard type of insurance policy (all vehicles count as one type)', 'life', 'Life insurance'],
+  // Loose readings that must stay rejected: a first name of a rare character, initials of an
+  // obscure answer or of an alternate spelling, and the first word of a different thing.
+  ['Name any national government agency.', 'cba', undefined],
+  ['Name a Renaissance artist', 'mac', undefined],
+  ['Name a sport played without a ball', 'chess', undefined],
+  ['Name a piece of baking equipment', 'hands', undefined],
 ];
 
 let failures = 0;

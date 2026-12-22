@@ -106,7 +106,61 @@ function abbreviationForms(name) {
     if (form !== name) forms.add(form);
   }
   for (const form of distanceForms(name)) if (form !== name) forms.add(form);
+  for (const form of numberForms(name)) if (form !== name) forms.add(form);
   return [...forms];
+}
+
+// "It Takes 2" for "It Takes Two", "Ocean's Eleven" for "Ocean's 11", "World War 1" for "World War I".
+const numberWords = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven',
+  'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
+const romanNumerals = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV',
+  'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
+const numberWordPattern = new RegExp(`(?<![\\p{L}\\p{N}])(${numberWords.join('|')})(?![\\p{L}\\p{N}])`, 'giu');
+function numberForms(name) {
+  const forms = [
+    name.replace(numberWordPattern, (word) => String(numberWords.indexOf(word.toLowerCase()))),
+    name.replace(/(?<![\p{L}\p{N}.,])(\d{1,2})(?![\p{L}\p{N}.,])/gu, (digits) => numberWords[Number(digits)] ?? digits),
+  ];
+  const roman = name.match(/^(.*\S)\s+([IVX]{1,5})$/u);
+  if (roman && romanNumerals.includes(roman[2])) forms.push(`${roman[1]} ${romanNumerals.indexOf(roman[2])}`);
+  return forms;
+}
+
+// Initials of a proper name: FBI for Federal Bureau of Investigation, GTA 5 and GTA V for Grand
+// Theft Auto V, WW1 for World War I. Two initials are enough when a number follows.
+const initialStops = new Set(['of', 'and', 'the', 'for', 'a', 'an', 'in', 'on', '&']);
+function initialForms(name) {
+  const plain = name.replace(/\s*\([^)]*\)/gu, '').trim();
+  const found = plain.match(/^(.+?)(?:\s+(\d{1,2}|[IVX]{1,5}))?$/u);
+  if (!found) return [];
+  const [, core, numeral] = found;
+  const words = core.split(/[\s-]+/u).filter((word) => !initialStops.has(word.toLowerCase()));
+  if (words.length < 2 || words.length > 6 || !words.every((word) => /^\p{Lu}\p{Ll}*$/u.test(word))) return [];
+  const initials = words.map((word) => word[0]).join('');
+  if (!numeral) return initials.length >= 3 ? [initials] : [];
+  const numbers = new Set([numeral]);
+  if (romanNumerals.includes(numeral)) numbers.add(String(romanNumerals.indexOf(numeral)));
+  if (/^\d+$/u.test(numeral) && romanNumerals[Number(numeral)]) numbers.add(romanNumerals[Number(numeral)]);
+  return [...numbers].flatMap((number) => [`${initials} ${number}`, `${initials}${number}`]);
+}
+
+// Words before a character's first name that are titles, not names.
+const nameTitles = new Set(['mr', 'mrs', 'ms', 'miss', 'dr', 'doctor', 'professor', 'prof', 'captain', 'lord', 'lady',
+  'sir', 'dame', 'king', 'queen', 'prince', 'princess', 'aunt', 'uncle', 'general', 'agent', 'officer', 'chief', 'sheriff',
+  'count', 'countess', 'baron', 'master', 'saint', 'st', 'the', 'little', 'big', 'old', 'young', 'mother', 'father',
+  'grandma', 'grandpa', 'granny', 'madame', 'lieutenant', 'commander', 'admiral', 'colonel', 'major', 'sergeant',
+  'detective', 'coach', 'principal', 'mayor', 'president', 'emperor', 'empress', 'baby', 'lil', 'evil', 'super']);
+
+// Prompts about fictional characters, where people often call a well-known one by first name (Dwight).
+function isCharacterPrompt(prompt) {
+  return /\b(?:characters?|villains?|heroes|hero|heroines?|protagonists?|princess(?:es)?|superheroes|superhero)\b/iu.test(prompt);
+}
+
+// "Dwight" for "Dwight Schrute".
+function firstNameForm(name) {
+  const words = name.replace(/\s*\([^)]*\)/gu, '').trim().split(/\s+/u);
+  if (words.length < 2 || !/^\p{Lu}\p{Ll}+$/u.test(words[0]) || nameTitles.has(words[0].toLowerCase())) return '';
+  return words[0];
 }
 
 // "200m" and "200 meters" for "200 metres"; "5k" and "5 kilometers" for "5000 metres".
@@ -138,7 +192,7 @@ const personWords = new Set([
   'actor', 'actress', 'director', 'filmmaker', 'producer', 'comedian', 'host', 'presenter', 'journalist',
   'youtuber', 'streamer', 'influencer', 'model', 'dancer', 'author', 'writer', 'novelist', 'poet', 'playwright',
   'philosopher', 'scientist', 'mathematician', 'physicist', 'chemist', 'biologist', 'economist', 'astronomer',
-  'inventor', 'explorer', 'astronaut', 'chef', 'athlete', 'player', 'footballer', 'golfer', 'boxer', 'wrestler',
+  'inventor', 'explorer', 'astronaut', 'cosmonaut', 'chef', 'athlete', 'player', 'footballer', 'golfer', 'boxer', 'wrestler',
   'fighter', 'driver', 'racer', 'skater', 'swimmer', 'cyclist', 'gymnast', 'sprinter', 'runner', 'coach',
   'manager', 'quarterback', 'pitcher', 'goalkeeper', 'striker', 'batter', 'cricketer', 'jockey', 'olympian',
 ]);
@@ -154,10 +208,13 @@ export function isPersonPrompt(prompt) {
   const stops = 'who|that|which|whose|with|without|in|from|by|for|on|at|named|called|known|born|currently|ever|to|whom|than|where|played|voiced|like';
   return [`${stops}|of`, stops].some((words) => {
     const head = wording.split(new RegExp(`\\s+(?:${words})\\b|[()[\\];:,?!.]`, 'u'), 1)[0].trim();
-    const parts = head.split(' ');
-    const last = parts.at(-1).replace(/'s$/u, '');
-    const singular = last.endsWith('s') && personWords.has(last.slice(0, -1)) ? last.slice(0, -1) : last;
-    return personWords.has(singular) || personWords.has(parts.slice(-2).join(' '));
+    // "an astronaut or cosmonaut" names two kinds of person.
+    return head.split(/ (?:or|and) /u).some((choice) => {
+      const parts = choice.trim().split(' ');
+      const last = parts.at(-1).replace(/'s$/u, '');
+      const singular = last.endsWith('s') && personWords.has(last.slice(0, -1)) ? last.slice(0, -1) : last;
+      return personWords.has(singular) || personWords.has(parts.slice(-2).join(' '));
+    });
   });
 }
 
@@ -247,6 +304,9 @@ export function buildLookup(answers, prompt) {
   const contextual = new Map();
   const grammatical = new Map();
   const surnames = new Map();
+  // Initials and first names are looser readings, so they are never used to suggest typo fixes.
+  const initials = new Map();
+  const firstNames = new Map();
   let spelling;
 
   for (const entry of answers) {
@@ -257,6 +317,8 @@ export function buildLookup(answers, prompt) {
   const labels = labelsIn(prompt);
   const allowInflection = labels.some((label) => inflectedCategories.has(label)) && !hasSpellingRule(prompt);
   const allowSurnames = isPersonPrompt(prompt);
+  const allowInitials = !hasSpellingRule(prompt);
+  const allowFirstNames = isCharacterPrompt(prompt) && !hasSpellingRule(prompt);
   for (const [name, entry] of exact) {
     const folded = looseKey(name);
     // Names that differ only in punctuation or accents are one answer; keep the better score.
@@ -281,11 +343,20 @@ export function buildLookup(answers, prompt) {
         if (key.length >= 3) addUnique(surnames, key, entry);
       }
     }
+    if (allowInitials && entry[1] <= 60) {
+      // Only the main name: alternate names include loose spellings ("Michael Angelo Caravaggio").
+      for (const form of initialForms(entry[0])) addUnique(initials, looseKey(form), entry);
+    }
+    // Only well-known characters, so guessing common first names cannot fish for rare answers.
+    if (allowFirstNames && entry[1] <= 30) {
+      const first = looseKey(firstNameForm(entry[0]));
+      if (first.length >= 3) addUnique(firstNames, first, entry);
+    }
   }
 
   // Every answer this spelling could mean, from the most to the least direct reading.
   function resolveVariant(key) {
-    for (const index of [unique, aliases, contextual, grammatical, surnames]) {
+    for (const index of [unique, aliases, contextual, grammatical, surnames, initials, firstNames]) {
       if (index.has(key)) return entriesOf(index.get(key));
     }
     return [];

@@ -1,7 +1,7 @@
 import { createOcean } from './ocean.mjs?v=8';
 import { facts } from './landmarks.mjs?v=3';
 import { createDiveOverlay } from './dive-overlay.mjs?v=2';
-import { buildLookup, exactKey } from './answers.mjs?v=17';
+import { buildLookup, exactKey } from './answers.mjs?v=18';
 import { renderDiveLog } from './dive-log.mjs?v=16';
 import { setupMultiplayer } from './multiplayer.mjs?v=18';
 import { reportMiss } from './miss-log.mjs?v=1';
@@ -78,7 +78,7 @@ let roomGuess;
 let roomPending = false;
 
 function bankUrl(file) {
-  return new URL(`./bank/${file}?v=20`, import.meta.url);
+  return new URL(`./bank/${file}?v=21`, import.meta.url);
 }
 
 async function loadIndex() {
